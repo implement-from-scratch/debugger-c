@@ -98,6 +98,12 @@ check("errors are reported",
 p = subprocess.run(WRAPPER + [MDB, "/nonexistent/program"], capture_output=True, text=True)
 check("a missing program is refused", p.returncode == 1 and "cannot open" in p.stdout, p.stdout)
 
+# One full session, printed for the record (the guide quotes it).
+rc, out = session(["break fact", "continue", "print rdi", "backtrace", "x add", "x counter", "quit"])
+print("---- sample session ----")
+print(out, end="")
+print("---- end of sample ----")
+
 if failures:
     print(f"{len(failures)} integration test(s) failed.")
     sys.exit(1)
