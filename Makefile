@@ -30,7 +30,7 @@ MAIN_OBJ := $(BUILD_DIR)/main.o
 HEADERS := $(wildcard include/*.h src/*.h)
 TEST_SRCS := $(wildcard tests/test_*.c)
 TEST_BINS := $(TEST_SRCS:tests/%.c=$(BUILD_DIR)/%)
-FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c tests/*.h tests/target/*.c)
+FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c tests/*.h tests/debuggee/*.c)
 VALGRIND := valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 -q
 
 .PHONY: all build test test-one integration-test check docs-check format format-check lint sanitize \
@@ -56,7 +56,7 @@ $(BUILD_DIR)/test_%: tests/test_%.c $(LIB_OBJS) $(HEADERS)
 # The program the tests debug: always plain -O0 with frame pointers, never
 # sanitized (its exact code is what the tests step through).
 DEBUGGEE := $(BUILD_DIR)/target
-$(DEBUGGEE): tests/target/target.c
+$(DEBUGGEE): tests/debuggee/target.c
 	@mkdir -p $(@D)
 	$(CC) -O0 -g -fno-omit-frame-pointer -o $@ $<
 

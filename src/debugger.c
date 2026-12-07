@@ -372,7 +372,7 @@ static void cmd_backtrace(debugger_t *d)
         if (caller == NULL || strcmp(caller->name, "main") == 0 || fp == 0) {
             break;
         }
-        uint64_t next_fp;
+        uint64_t next_fp = 0;
         ok = process_read_word(&d->proc, fp + 8, &ret) == 0 &&
              process_read_word(&d->proc, fp, &next_fp) == 0;
         fp = next_fp;
