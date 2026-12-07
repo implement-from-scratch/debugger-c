@@ -1,3 +1,3 @@
 # Header Files
 
-Public headers. `include/example.h` belongs to the example code; replace it.
+One header per file in `src/` except `main.c`. `process.h` documents the tracee states; `breakpoint.h` explains how `int3` breakpoints work; `elf_symbols.h` explains file versus load addresses.

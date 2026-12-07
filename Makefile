@@ -4,14 +4,14 @@
 # tests, one program each), tests/integration.sh (optional end-to-end test).
 # Every repo uses the same target names; see `make help`.
 
-TARGET := app
+TARGET := mdb
 
 CC ?= gcc
 # CFLAGS and LDFLAGS are for the user (make CFLAGS="-O0 -g"). Required flags
 # live in ALL_CFLAGS so that overriding CFLAGS does not drop them.
 CFLAGS ?= -O2
 LDFLAGS ?=
-ALL_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -pedantic -Iinclude \
+ALL_CFLAGS := -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -pedantic -Iinclude \
 	$(CFLAGS)
 ALL_LDFLAGS := $(LDFLAGS)
 LIBS :=
@@ -30,7 +30,7 @@ MAIN_OBJ := $(BUILD_DIR)/main.o
 HEADERS := $(wildcard include/*.h src/*.h)
 TEST_SRCS := $(wildcard tests/test_*.c)
 TEST_BINS := $(TEST_SRCS:tests/%.c=$(BUILD_DIR)/%)
-FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c)
+FORMAT_FILES := $(wildcard src/*.c src/*.h include/*.h tests/*.c tests/*.h tests/debuggee/*.c)
 VALGRIND := valgrind --leak-check=full --errors-for-leak-kinds=definite --error-exitcode=1 -q
 
 .PHONY: all build test test-one integration-test check docs-check format format-check lint sanitize \
@@ -53,15 +53,22 @@ $(BUILD_DIR)/test_%: tests/test_%.c $(LIB_OBJS) $(HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(ALL_CFLAGS) -o $@ $< $(LIB_OBJS) $(ALL_LDFLAGS) $(LIBS)
 
-test: $(TEST_BINS)
+# The program the tests debug: always plain -O0 with frame pointers, never
+# sanitized (its exact code is what the tests step through).
+DEBUGGEE := $(BUILD_DIR)/target
+$(DEBUGGEE): tests/debuggee/target.c
+	@mkdir -p $(@D)
+	$(CC) -O0 -g -fno-omit-frame-pointer -o $@ $<
+
+test: $(TEST_BINS) $(DEBUGGEE)
 	@set -e; for t in $(TEST_BINS); do echo "== $$t"; ./$$t; done
 	@echo "All unit tests passed."
 
-# Run one unit test: make test-one T=example
+# Run one unit test: make test-one T=breakpoint
 test-one: $(BUILD_DIR)/test_$(T)
 	./$(BUILD_DIR)/test_$(T)
 
-integration-test: $(TARGET)
+integration-test: $(TARGET) $(DEBUGGEE)
 	@if [ -x tests/integration.sh ]; then ./tests/integration.sh ./$(TARGET); \
 	else echo "No tests/integration.sh"; fi
 
@@ -75,7 +82,7 @@ format-check:
 
 lint:
 	cppcheck --enable=warning,performance,portability --error-exitcode=1 --inline-suppr \
-		--suppress=missingIncludeSystem -D_POSIX_C_SOURCE=200809L -Iinclude src tests
+		--suppress=missingIncludeSystem -D_GNU_SOURCE -D__x86_64__ -Iinclude src tests
 
 # Code quoted in docs/ must match the source (see the script for the rules).
 docs-check:
@@ -86,7 +93,7 @@ sanitize:
 	$(MAKE) SANITIZE=1 test integration-test
 
 # The integration script runs the program under the command given after it.
-valgrind: $(TEST_BINS) $(TARGET)
+valgrind: $(TEST_BINS) $(TARGET) $(DEBUGGEE)
 	@set -e; for t in $(TEST_BINS); do $(VALGRIND) ./$$t; done
 	@if [ -x tests/integration.sh ]; then ./tests/integration.sh ./$(TARGET) $(VALGRIND); fi
 
