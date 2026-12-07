@@ -1,89 +1,100 @@
-# [System Name]
+# Debugger in C
 
-[Brief 1-sentence summary of what this system does.]
+`mdb`, a small debugger for x86-64 Linux built from scratch on `ptrace`: it starts a program stopped before its first instruction, sets breakpoints by patching in `int3`, single-steps, shows registers and memory, names addresses from the ELF symbol table (including position-independent executables), walks the stack through frame pointers, and reports signals and exit status. It is an educational implementation, not meant for production use.
+
+```text
+$ ./mdb build/target
+break fact
+continue
+Breakpoint 1 hit in fact at 0x555555555181
+backtrace
+#0  0x0000555555555181 in fact
+#1  0x0000555555555234 in main+132
+```
 
 ## Architecture Overview
 
-[High-level description of the system components. Explain the main modules, their responsibilities, and how they interact with each other.]
+```text
++-------------+     +---------------+     +---------------+
+| main.c      | --> | debugger.c    | --> | breakpoint.c  |  int3 patching
+| read lines  |     | commands,     |     +---------------+
++-------------+     | backtrace     | --> | process.c     |  ptrace, waitpid
+                    |               |     +---------------+
+                    |               | --> | elf_symbols.c |  names <-> addresses
+                    +---------------+     +---------------+
+```
+
+- **`src/process.c`**: fork, `PTRACE_TRACEME`, exec with randomization off; `waitpid` states; continue and single step; registers (`PTRACE_GETREGS`) and memory (`PTRACE_PEEKDATA`); the load base from `/proc/PID/maps`.
+- **`src/breakpoint.c`**: writing `0xCC` over an instruction's first byte, recognizing a hit (`rip - 1`), and stepping over a breakpoint by restoring the byte for one instruction.
+- **`src/elf_symbols.c`**: the `.symtab` section of an ELF64 file, sorted by address, looked up by name or by address.
+- **`src/debugger.c`**: the commands, stop reports, signal pass-through, and the frame-pointer backtrace.
 
 ## Memory Layout
 
-[This is a mandatory section. Use a text-based diagram (ASCII) to show:
-- Pointer relationships
-- Data structure padding
-- Segment usage (stack, heap, etc.)
-- Memory alignment considerations
+The debugger and the debugged program are separate processes; everything crosses over through `ptrace` while the program is stopped:
 
-Example format:
+```text
+mdb (tracer)                                 target (tracee), stopped
++---------------------------+               +------------------------------------+
+| symtab_t: name, addr, size|               | 0x555555554000  ELF loaded here    |
+|   fact  0x1181  ...       |  + load base  |   ...                              |
+|   add   0x1169  ...       | ------------> | 0x555555555169 add:  cc 0f 1e fa   |  <- int3 written
+| bp_table_t:               |               |   (saved byte f3 kept in mdb)      |     with POKEDATA
+|   #1 0x555555555169  f3   |               | 0x55555555801c counter: 5          |  <- read with PEEKDATA
+| user_regs_struct copy:    | <--GETREGS--  | registers: rip rsp rbp rdi ...     |
+|   rip rsp rbp rdi rsi ... |               |                                    |
++---------------------------+               | stack (grows down):                |
+                                            |   | return into main | <- rbp + 8  |
+                                            |   | main's rbp       | <- rbp      |
+                                            |   | fact's locals    |             |
+                                            +------------------------------------+
 ```
-+------------------+
-| Stack Frame      |
-| - local vars     |
-| - return addr    |
-+------------------+
-| Heap             |
-| - malloc'd data  |
-+------------------+
-```
-]
+
+A breakpoint costs one byte in the tracee and a small record (address, saved byte, hit count) in the debugger. The backtrace follows the chain of saved `rbp` values from frame to frame.
 
 ## How it Works
 
-[Step-by-step walkthrough of the primary logic flow. For example:
-- "From Socket Listen to Request Handle"
-- "From Input Parsing to Output Generation"
-- "From Memory Allocation to Deallocation"
-
-Break down the flow into clear, numbered steps that explain the educational core of the system.]
+1. **Start**: fork; the child asks to be traced, turns off address randomization, and execs; the exec stops it with `SIGTRAP`; the debugger reads the load base.
+2. **Break**: resolve a name through the symbol table plus the load base; save the byte there and write `0xCC`.
+3. **Continue**: if on a breakpoint, restore its byte, single-step, re-arm; then `PTRACE_CONT` with any pending signal; `waitpid`.
+4. **Stop**: a `SIGTRAP` with a breakpoint at `rip - 1` is a hit (move `rip` back); another signal is remembered for the next continue; exit and death are reported.
+5. **Backtrace**: the return address from `rsp` while in a prologue, otherwise from `rbp + 8`, then follow saved `rbp` values to `main`.
 
 ## Building and Testing
 
-Requires a C11 compiler and `make` (CI runs on Ubuntu). `scripts/setup.sh`
-installs the other tools at the versions CI uses, or use the Dockerfile:
-`make docker-check`, or open the repository in a dev container.
+x86-64 Linux only. Requires a C11 compiler, `make`, and Python 3 for the integration test.
 
 ```bash
-make build                # ./app
-make test                 # unit tests: every tests/test_*.c is one program
-make test-one T=example   # one unit test
-make integration-test     # tests/integration.sh against the built program
-make check                # format-check, cppcheck, unit and integration tests
-make sanitize             # tests under AddressSanitizer and UBSan
-make valgrind             # tests and the program under valgrind
-make coverage             # build with --coverage and write .gcov files
-make docker-check         # check and sanitize inside the Dockerfile's image
+make build                     # ./mdb
+./mdb ./some_program [args]    # commands on standard input; type help
+make test                      # unit tests (ELF symbols, breakpoints on a live child)
+make test-one T=breakpoint     # one unit test
+make integration-test          # scripted mdb sessions against tests/debuggee/target.c
+make check                     # format-check, cppcheck, docs-check, unit and integration tests
+make sanitize                  # everything under ASan and UBSan
+make valgrind                  # everything under valgrind
+make docker-check              # check and sanitize inside the Dockerfile's image
 ```
 
-Run `make check` before every pull request. Formatting uses clang-format
-18.1.8 (`pipx install clang-format==18.1.8`), the version CI pins, with the
-rules in `.clang-format`.
+Formatting uses clang-format 18.1.8 (`pipx install clang-format==18.1.8`), the version CI pins.
 
-CI (`.github/workflows/ci.yml`) runs clang-format and cppcheck, builds and
-tests with gcc and clang, runs the tests under ASan and UBSan and under
-valgrind, and runs `make docker-check`. `security.yml` runs CodeQL.
-`rust-ci.yml` runs `cargo fmt`, `clippy`, and `cargo test` when the
-repository has a `Cargo.toml`.
+## Documentation
 
----
+The guide in [docs/](docs/README.md) explains the code chapter by chapter:
 
-<!--
-Template notes: delete this comment block in your repository.
+1. [What a Debugger Does](docs/01_what_a_debugger_does.md)
+2. [Starting a Program under ptrace](docs/02_starting_under_ptrace.md)
+3. [Memory and Registers](docs/03_memory_and_registers.md)
+4. [Breakpoints](docs/04_breakpoints.md)
+5. [Symbols from the ELF File](docs/05_symbols_from_elf.md)
+6. [Stepping and Signals](docs/06_stepping_and_signals.md)
+7. [Walking the Stack](docs/07_walking_the_stack.md)
+8. [Testing and Next Steps](docs/08_testing_and_next_steps.md)
 
-Starting a new guide from this template:
-1. Replace src/example.c, src/main.c, include/example.h, and
-   tests/test_example.c with your code. Set TARGET in the Makefile.
-2. Fill in every section above. "Memory Layout" is mandatory.
-3. Write chapters as docs/NN_snake_case_title.md and list them in
-   docs/README.md under "## Part N: ..." headings. The website reads that
-   file to build the guide's roadmap.
-4. For a Rust project, add Cargo.toml and delete ci.yml if there is no C.
-5. Add the repository name to website/config/repos.ts to publish it.
+## Limitations
 
-A guide is done when:
-- `make check`, `make sanitize`, and `make valgrind` pass in CI.
-- Tests fail when the code is wrong: they assert, they cover error paths,
-  and an end-to-end test runs the real program.
-- Every chapter points to the source file it explains, and the code shown
-  in a chapter matches the code in src/.
-- The README describes only commands and features that exist.
--->
+Machine level only: function names, no source lines or variable types (no DWARF). Backtraces need frame pointers. One thread, programs it starts (no attaching), x86-64 only.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
