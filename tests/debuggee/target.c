@@ -25,7 +25,9 @@ int main(int argc, char *argv[])
     printf("add: %d\n", counter);
     if (argc > 1) {
         volatile int *nowhere = NULL;
-        *nowhere = 1; /* crash on purpose: tests signal handling */
+        /* Crash on purpose: the tests check how mdb reports a signal. */
+        // cppcheck-suppress nullPointer
+        *nowhere = 1;
     }
     printf("fact: %d\n", fact(5));
     return 7;
