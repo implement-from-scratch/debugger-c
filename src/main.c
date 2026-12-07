@@ -1,21 +1,48 @@
-/* Example program: prints the number of words read from standard input. */
-#include "example.h"
+/* mdb: a minimal debugger for x86-64 Linux. Reads commands from standard
+ * input, so it can be used interactively or driven by a script. */
+#include "debugger.h"
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
 
-int main(void)
+static debugger_t g_d;
+
+int main(int argc, char *argv[])
 {
-    char line[4096];
-    size_t total = 0;
-
-    while (fgets(line, sizeof(line), stdin) != NULL) {
-        total += count_words(line);
+#if !defined(__x86_64__)
+    fprintf(stderr, "mdb only supports x86-64\n");
+    return 2;
+#endif
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s PROGRAM [ARGS...]   (commands on standard input)\n", argv[0]);
+        return 2;
     }
-    if (ferror(stdin)) {
-        perror("stdin");
-        return EXIT_FAILURE;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    if (debugger_start(&g_d, argv[1], &argv[1], stdout) != 0) {
+        return 1;
     }
-    printf("%zu\n", total);
-    return EXIT_SUCCESS;
+    bool interactive = isatty(STDIN_FILENO);
+    char *line = NULL;
+    size_t cap = 0;
+    for (;;) {
+        if (interactive) {
+            fputs("(mdb) ", stdout);
+            fflush(stdout);
+        }
+        ssize_t len = getline(&line, &cap, stdin);
+        if (len < 0) {
+            break;
+        }
+        if (len > 0 && line[len - 1] == '\n') {
+            line[len - 1] = '\0';
+        }
+        if (!debugger_command(&g_d, line)) {
+            break;
+        }
+    }
+    free(line);
+    debugger_stop(&g_d);
+    return 0;
 }
